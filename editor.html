@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Name cards · editor</title>
+<style>
+  :root { --navy:#292e57; --red:#ed1c24; --ink:#1d2033; --ink2:#5d6178; --line:#dfe1ea; --bg:#f3f4f8; --card:#fff; --ok:#15803d; --bad:#b91c1c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); padding-bottom:96px; }
+  header { background:var(--navy); color:#fff; padding:18px 24px; display:flex; align-items:center; gap:16px; }
+  header h1 { margin:0; font-size:20px; font-weight:600; }
+  .pill { margin-left:auto; font-size:12.5px; padding:4px 10px; border-radius:999px; background:rgba(255,255,255,.14); }
+  .pill.warn { background:#fde68a; color:#78350f; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px; display:flex; flex-direction:column; gap:16px; }
+  .person { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; display:grid; gap:12px;
+            grid-template-columns: repeat(6, minmax(0,1fr)); align-items:end; }
+  .person.new { border-color:var(--navy); }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--ink2); min-width:0; }
+  input, textarea { font:inherit; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:#fff; width:100%; }
+  input:focus, textarea:focus { outline:2px solid var(--navy); outline-offset:-1px; }
+  input[readonly] { background:var(--bg); color:var(--ink2); }
+  .span2 { grid-column:span 2; } .span3 { grid-column:span 3; } .span6 { grid-column:span 6; }
+  .row-foot { grid-column:span 6; display:flex; align-items:center; gap:12px; font-size:12.5px; color:var(--ink2); }
+  .row-foot .link { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row-foot .grow { flex:1; }
+  button { font:inherit; border-radius:8px; padding:8px 14px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  button:hover { border-color:var(--navy); }
+  button.primary { background:var(--navy); border-color:var(--navy); color:#fff; font-weight:600; }
+  button.publish { background:var(--red); border-color:var(--red); color:#fff; font-weight:600; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.text { border:none; background:none; padding:4px 6px; color:var(--ink2); }
+  button.text:hover { color:var(--bad); }
+  a.preview { color:var(--navy); font-weight:600; text-decoration:none; }
+  a.preview:hover { text-decoration:underline; }
+  .add { align-self:flex-start; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:0 16px; }
+  summary { cursor:pointer; padding:14px 0; font-weight:600; }
+  .company { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; padding-bottom:16px; }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); padding:12px 16px; }
+  .bar .in { max-width:1100px; margin:0 auto; display:flex; align-items:center; gap:12px; }
+  .msg { flex:1; min-width:0; font-size:13px; }
+  .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); }
+  .msg ul { margin:4px 0 0; padding-left:18px; }
+  @media (max-width:760px) {
+    .person { grid-template-columns:1fr 1fr; } .span2, .span3 { grid-column:span 2; } .row-foot, .span6 { grid-column:span 2; }
+    .company { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Name cards</h1><span id="state" class="pill">Loading…</span></header>
+<main>
+  <div id="people"></div>
+  <button class="add" id="add">+ Add person</button>
+  <details>
+    <summary>Company details (shown on every card)</summary>
+    <div class="company" id="company"></div>
+  </details>
+</main>
+<div class="bar"><div class="in">
+  <div class="msg" id="msg">Change anything, then press Save &amp; preview.</div>
+  <button class="primary" id="save">Save &amp; preview</button>
+  <button class="publish" id="publish">Publish</button>
+</div></div>
+
+<script>
+const BASE = 'card.safetyplastics.com.my'
+const SITE_FIELDS = [
+  ['company','Company name'], ['company_cn','Company name (Chinese)'], ['reg_no','Registration no.'], ['reg_no_old','Old registration no.'],
+  ['tin','TIN'], ['sst_no','SST no.'], ['msic','MSIC code'], ['msic_desc','MSIC description'],
+  ['office_phone','Office phone'], ['office_email','Office email'], ['website','Website address'], ['website_label','Website (shown as)'],
+  ['tagline','Tagline'], ['maps_query','Google Maps search'],
+]
+let data = null, dirty = false, saved = false, changes = ''
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+
+function field(label, key, value, cls = '', extra = '') {
+  return `<label class="${cls}">${label}<input data-k="${key}" value="${esc(value)}" ${extra}></label>`
+}
+
+function renderPeople() {
+  $('people').innerHTML = data.people.map((p, i) => `
+    <div class="person ${p._new ? 'new' : ''}" data-i="${i}">
+      ${field('Name', 'name', p.name, 'span2')}
+      ${field('Chinese name (optional)', 'name_cn', p.name_cn)}
+      ${field('Position', 'position', p.position, 'span3')}
+      ${field('Mobile', 'phone', p.phone, 'span2', 'inputmode="tel"')}
+      ${field('Email', 'email', p.email, 'span2', 'type="email"')}
+      ${p._new ? field('Link (small letters, e.g. junong)', 'slug', p.slug, 'span2') :
+        `<label class="span2">Link<input value="${esc(p.slug)}" readonly title="An existing link stays the same, so printed QR codes keep working"></label>`}
+      <div class="row-foot">
+        <span class="link">${BASE}/${esc(p.slug || '…')}</span>
+        <span class="grow"></span>
+        ${saved && !p._new && !dirty ? `<a class="preview" href="/preview/${esc(p.slug)}/" target="_blank">Preview card ↗</a>` : ''}
+        <button class="text" data-remove="${i}">Remove</button>
+      </div>
+    </div>`).join('')
+}
+
+function renderCompany() {
+  const s = data.site
+  $('company').innerHTML = SITE_FIELDS.map(([k, label]) => field(label, 's.' + k, s[k])).join('') +
+    `<label style="grid-column:1/-1">Address (one line each)<textarea data-k="s.address_lines" rows="4">${esc((s.address_lines || []).join('\n'))}</textarea></label>`
+}
+
+function setState() {
+  const st = $('state')
+  if (dirty) { st.textContent = 'Not saved yet'; st.className = 'pill warn' }
+  else if (data.unpublished) { st.textContent = 'Saved · not published yet'; st.className = 'pill warn' }
+  else { st.textContent = 'Live cards are up to date'; st.className = 'pill' }
+  $('publish').disabled = dirty
+  $('publish').title = dirty ? 'Save & preview first' : ''
+}
+
+function show(text, kind = '', problems = []) {
+  $('msg').className = 'msg ' + kind
+  $('msg').innerHTML = esc(text) + (problems.length ? '<ul>' + problems.map((p) => `<li>${esc(p)}</li>`).join('') + '</ul>' : '')
+}
+
+async function load() {
+  data = await (await fetch('/api/data')).json()
+  renderPeople(); renderCompany(); setState()
+}
+
+document.addEventListener('input', (e) => {
+  const k = e.target.dataset.k
+  if (!k) return
+  if (k.startsWith('s.')) {
+    const key = k.slice(2)
+    data.site[key] = key === 'address_lines' ? e.target.value.split('\n') : e.target.value
+  } else {
+    const i = +e.target.closest('.person').dataset.i
+    data.people[i][k] = k === 'slug' ? e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') : e.target.value
+    if (k === 'slug') { e.target.value = data.people[i].slug; e.target.closest('.person').querySelector('.link').textContent = `${BASE}/${data.people[i].slug || '…'}` }
+  }
+  if (!dirty) { dirty = true; setState(); renderPreviewLinks() }
+})
+
+function renderPreviewLinks() { document.querySelectorAll('a.preview').forEach((a) => a.remove()) }
+
+document.addEventListener('click', (e) => {
+  const r = e.target.dataset.remove
+  if (r === undefined) return
+  const p = data.people[+r]
+  if (!p._new && !confirm(`Remove ${p.name}?\n\nTheir card link (${BASE}/${p.slug}) and printed QR code will stop working after you publish.`)) return
+  data.people.splice(+r, 1); dirty = true; renderPeople(); setState()
+})
+
+$('add').onclick = () => {
+  data.people.push({ _new: true, slug: '', name: '', name_cn: '', position: '', phone: '', email: '' })
+  dirty = true; renderPeople(); setState()
+  document.querySelector('.person:last-child input').focus()
+}
+
+$('save').onclick = async () => {
+  $('save').disabled = true; show('Saving and building the cards…')
+  try {
+    const res = await fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site: data.site, people: data.people.map(({ _new, ...p }) => p) }) })
+    const r = await res.json()
+    if (!res.ok) return show(r.message, 'bad', r.problems || [])
+    changes = r.changes || ''
+    dirty = false; saved = true
+    data.people.forEach((p) => delete p._new)
+    data.unpublished = true
+    renderPeople(); setState()
+    show(r.message, 'ok')
+  } catch { show('The editor stopped. Start "Edit name cards" again.', 'bad') }
+  finally { $('save').disabled = false }
+}
+
+$('publish').onclick = async () => {
+  if (!confirm('Publish to card.safetyplastics.com.my now? Everyone with a card link will see the change.')) return
+  $('publish').disabled = true; show('Publishing…')
+  try {
+    const res = await fetch('/api/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) })
+    const r = await res.json()
+    if (!res.ok) return show(r.message, 'bad', r.problems || [])
+    data.unpublished = false; changes = ''
+    show(r.message, 'ok')
+  } catch { show('The editor stopped. Start "Edit name cards" again.', 'bad') }
+  finally { setState() }
+}
+
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = '' } })
+load()
+</script>
+</body>
+</html>

@@ -14,7 +14,13 @@ a QR code, and the company details from the printed card.
 | `build.py` | Generates the `docs/` folder from the two files above. |
 | `docs/` | The finished website. Upload this folder (or push it) to the host. |
 
-## Add or change a person
+## Easiest: the editor
+
+Double-click **Edit name cards** (on the Desktop, or `Edit name cards.cmd` here). The browser opens a
+form with everyone's details and the company details. Change anything, press **Save & preview**,
+open the cards to check them, then press **Publish**. Close the black window when done.
+
+## Add or change a person (by hand)
 
 1. Open `people.json` and add a block:
 
